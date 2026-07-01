@@ -11,6 +11,7 @@ services:
       - /dev/bus/usb:/dev/bus/usb
     # Use host network mode to access ADB devices
     network_mode: "host"
+    privileged: true
     # Keeps the container alive so you can connect VS Code to it
     tty: true
     stdin_open: true

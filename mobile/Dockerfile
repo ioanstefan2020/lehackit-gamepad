@@ -14,6 +14,8 @@ RUN apt-get update && apt-get install -y \
     libglu1-mesa \
     openjdk-17-jdk \
     wget \
+    libusb-1.0-0 \
+    libudev-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # 2. Configurăm variabilele pentru Android SDK
@@ -32,9 +34,7 @@ RUN mkdir -p ${ANDROID_HOME}/cmdline-tools && \
 
 # 4. Acceptăm licențele Android și instalăm pachetele necesare
 RUN yes | sdkmanager --licenses && \
-    sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" && \
-    apt-get update && apt-get install -y libusb-1.0-0 libudev-dev && \
-    rm -rf /var/lib/apt/lists/*
+    sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
 # 5. Configurăm Flutter SDK
 ENV FLUTTER_HOME=/opt/flutter
