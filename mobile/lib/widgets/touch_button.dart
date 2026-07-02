@@ -6,6 +6,9 @@ class TouchButton extends StatefulWidget {
   final Color color;
   final VoidCallback onPressed;
   final VoidCallback onReleased;
+  final double width;
+  final double height;
+  final BorderRadius? borderRadius;
 
   const TouchButton({
     super.key,
@@ -13,6 +16,9 @@ class TouchButton extends StatefulWidget {
     required this.color,
     required this.onPressed,
     required this.onReleased,
+    this.width = 60.0,
+    this.height = 60.0,
+    this.borderRadius,
   });
 
   @override
@@ -40,16 +46,18 @@ class _TouchButtonState extends State<TouchButton> {
 
   @override
   Widget build(BuildContext context) {
+    final useCircle = widget.borderRadius == null && widget.width == widget.height;
     return Listener(
       onPointerDown: _handlePointerDown,
       onPointerUp: _handlePointerUp,
       onPointerCancel: _handlePointerCancel,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 50),
-        width: 60,
-        height: 60,
+        width: widget.width,
+        height: widget.height,
         decoration: BoxDecoration(
-          shape: BoxShape.circle,
+          shape: useCircle ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: useCircle ? null : (widget.borderRadius ?? BorderRadius.circular(12)),
           color: isPressed ? widget.color.withValues(alpha: 0.5) : const Color(0xFF1E2329),
           border: Border.all(
             color: widget.color.withValues(alpha: 0.8),
