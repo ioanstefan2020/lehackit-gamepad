@@ -1,4 +1,5 @@
 import dgram from "node:dgram";
+import os from "node:os";
 import { parentPort, workerData } from "node:worker_threads";
 import { decodeStickMove } from "./proto";
 import type { WorkerEvent } from "./types";
@@ -23,6 +24,22 @@ socket.on("error", (error) => {
 
 socket.on("message", async (message, remote) => {
   try {
+    const text = message.toString("utf8").trim();
+    if (text.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed.type === "DISCOVER") {
+          const response = Buffer.from(
+            JSON.stringify({ type: "DISCOVER_ACK", serverName: os.hostname() })
+          );
+          socket.send(response, remote.port, remote.address);
+          return;
+        }
+      } catch {
+        // fail to parse json so fallback
+      }
+    }
+
     const payload = await decodeStickMove(message);
     const event: WorkerEvent = {
       type: "PACKET",
