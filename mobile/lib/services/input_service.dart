@@ -10,11 +10,15 @@ class InputService {
   String get host => _host;
 
   String _host = const String.fromEnvironment('SERVER_HOST', defaultValue: '255.255.255.255');
-  int _port = const int.fromEnvironment('SERVER_UDP_PORT', defaultValue: 55555);
+  final int _port = const int.fromEnvironment('SERVER_UDP_PORT', defaultValue: 55555);
   RawDatagramSocket? _socket;
   InternetAddress? _address;
   Future<void>? _initializing;
   bool _initFailedLogged = false;
+
+  final ValueNotifier<String> connectionStatus = ValueNotifier<String>("Voice Active. Say 'Hold L1'");
+  final ValueNotifier<List<Map<String, String>>> discoveredServers = ValueNotifier<List<Map<String, String>>>([]);
+  bool _isScanning = false;
 
   double _lx = 0;
   double _ly = 0;
@@ -51,6 +55,38 @@ class InputService {
     _socket = null;
     _initializing = null;
     debugPrint('InputService target set to $_host:$_port');
+    connectionStatus.value = "Target: $trimmed";
+  }
+
+  void startDiscovery() {
+    discoveredServers.value = [];
+    if (_socket != null) {
+      _isScanning = true;
+      try {
+        _socket!.send(
+          utf8.encode(jsonEncode({'type': 'DISCOVER'})),
+          InternetAddress('255.255.255.255'),
+          _port,
+        );
+        debugPrint('[udp] broadcast DISCOVER packet sent');
+      } catch (e) {
+        debugPrint('[udp] failed to send DISCOVER packet: $e');
+      }
+
+      // After 1.5 seconds, if exactly 1 server is found, auto-connect to it!
+      Future.delayed(const Duration(milliseconds: 1500), () {
+        _isScanning = false;
+        if (discoveredServers.value.length == 1) {
+          final server = discoveredServers.value.first;
+          connectToHost(server['ip']!);
+          debugPrint('[udp] Auto-discovery connected to single found server: ${server['name']} (${server['ip']})');
+        } else if (discoveredServers.value.isEmpty) {
+          connectionStatus.value = "No servers found. Use manual IP.";
+        } else {
+          connectionStatus.value = "Found ${discoveredServers.value.length} servers. Choose one.";
+        }
+      });
+    }
   }
 
   Future<void> sendButtonPress(String buttonId) async {
@@ -192,11 +228,51 @@ class InputService {
 
   Future<void> _init() async {
     try {
-      _address = await InternetAddress.lookup(_host).then((result) => result.first);
+      InternetAddress? parsed = InternetAddress.tryParse(_host);
+      if (parsed != null) {
+        _address = parsed;
+      } else {
+        _address = await InternetAddress.lookup(_host).then((result) => result.first);
+      }
       _socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
       _socket!.broadcastEnabled = true;
       _initFailedLogged = false;
       debugPrint('[udp] ready target=${_address!.address}:$_port');
+
+      // listen for server discover responses
+      _socket!.listen((RawSocketEvent event) {
+        if (event == RawSocketEvent.read) {
+          Datagram? dg = _socket!.receive();
+          if (dg != null) {
+            try {
+              String data = utf8.decode(dg.data);
+              var json = jsonDecode(data);
+              if (json['type'] == 'DISCOVER_ACK') {
+                final String ip = dg.address.address;
+                final String name = json['serverName'] ?? "Unknown PC";
+
+                // add found server to the list
+                final currentList = List<Map<String, String>>.from(discoveredServers.value);
+                if (!currentList.any((s) => s['ip'] == ip)) {
+                  currentList.add({'ip': ip, 'name': name});
+                  discoveredServers.value = currentList;
+                  debugPrint('[udp] Found server: $name at $ip');
+                }
+
+                // if we are broadcasting on startup and find a server, connect directly
+                if (_host == '255.255.255.255' && !_isScanning) {
+                  connectToHost(ip);
+                }
+              }
+            } catch (e) {
+              debugPrint('Error reading discovery response: $e');
+            }
+          }
+        }
+      });
+
+      // run discovery scan
+      startDiscovery();
     } catch (error) {
       if (!_initFailedLogged) {
         debugPrint('[udp] failed to initialize socket for $_host:$_port ($error)');
@@ -208,5 +284,4 @@ class InputService {
       _initializing = null;
     }
   }
-
 }
