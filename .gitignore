@@ -44,3 +44,12 @@ Thumbs.db
 **/linux/flutter/generated_*
 **/macos/Flutter/ephemeral/
 **/ios/Flutter/ephemeral/
+
+# antigravity and local run configs
+antigravity-continue.txt
+.gemini/
+**/.gemini/
+*local.txt
+*.log
+tasks/
+.system_generated/
