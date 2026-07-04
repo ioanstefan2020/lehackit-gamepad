@@ -8,8 +8,24 @@ import { ViGEmBridge } from "./vigemBridge";
 
 const UDP_PORT = Number(process.env.UDP_PORT ?? 55555);
 
-const bridge = new ViGEmBridge();
-bridge.connect();
+type ActiveClient = {
+  bridge: ViGEmBridge;
+  lastActive: number;
+  index: number;
+};
+
+const clients = new Map<string, ActiveClient>();
+const MAX_CONTROLLERS = 4;
+
+function getAvailableIndex(): number {
+  const activeIndices = new Set(Array.from(clients.values()).map((c) => c.index));
+  for (let i = 1; i <= MAX_CONTROLLERS; i++) {
+    if (!activeIndices.has(i)) {
+      return i;
+    }
+  }
+  return -1;
+}
 
 const telemetry = new Telemetry();
 const stopMdns = startMdnsAdvertiser(UDP_PORT);
@@ -47,6 +63,32 @@ udpWorker.on("message", (event: WorkerEvent) => {
     telemetry.onPacket();
     packetCount += 1;
 
+    const remoteIp = event.remote.split(":")[0];
+    let client = clients.get(remoteIp);
+
+    if (!client) {
+      const index = getAvailableIndex();
+      if (index === -1) {
+        // no slots left
+        return;
+      }
+
+      console.info(
+        `[app] new controller client connected: ${remoteIp} (Assigned Gamepad #${index})`
+      );
+      const newBridge = new ViGEmBridge();
+      newBridge.connect();
+
+      client = {
+        bridge: newBridge,
+        lastActive: Date.now(),
+        index
+      };
+      clients.set(remoteIp, client);
+    } else {
+      client.lastActive = Date.now();
+    }
+
     const now = Date.now();
     const hasInput =
       event.payload.lx !== 0 ||
@@ -73,12 +115,12 @@ udpWorker.on("message", (event: WorkerEvent) => {
 
     if (packetCount <= 5 || hasInput || now - lastInputLogAt >= 1500) {
       console.info(
-        `[input] #${packetCount} from=${event.remote} sticks=(${event.payload.lx.toFixed(3)},${event.payload.ly.toFixed(3)})/(${event.payload.rx.toFixed(3)},${event.payload.ry.toFixed(3)}) trig=(${event.payload.leftTrigger.toFixed(2)},${event.payload.rightTrigger.toFixed(2)}) buttons=a:${event.payload.a ? 1 : 0} b:${event.payload.b ? 1 : 0} x:${event.payload.x ? 1 : 0} y:${event.payload.y ? 1 : 0}`
+        `[input] [Gamepad #${client.index}] #${packetCount} from=${event.remote} sticks=(${event.payload.lx.toFixed(3)},${event.payload.ly.toFixed(3)})/(${event.payload.rx.toFixed(3)},${event.payload.ry.toFixed(3)}) trig=(${event.payload.leftTrigger.toFixed(2)},${event.payload.rightTrigger.toFixed(2)}) buttons=a:${event.payload.a ? 1 : 0} b:${event.payload.b ? 1 : 0} x:${event.payload.x ? 1 : 0} y:${event.payload.y ? 1 : 0}`
       );
       lastInputLogAt = now;
     }
 
-    bridge.updateInput(event.payload);
+    client.bridge.updateInput(event.payload);
   }
 });
 
@@ -97,10 +139,27 @@ setInterval(() => {
   );
 }, 1000).unref();
 
+// disconnect if inactive
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, client] of clients.entries()) {
+    if (now - client.lastActive > 15000) {
+      console.info(
+        `[app] client inactive timeout: ${ip} (releasing Gamepad #${client.index})`
+      );
+      client.bridge.disconnect();
+      clients.delete(ip);
+    }
+  }
+}, 5000).unref();
+
 function shutdown(signal: string): void {
   console.info(`[app] shutting down due to ${signal}`);
   stopMdns();
-  bridge.disconnect();
+  for (const [ip, client] of clients.entries()) {
+    console.info(`[app] disconnecting client: ${ip} (Gamepad #${client.index})`);
+    client.bridge.disconnect();
+  }
   udpWorker.terminate().finally(() => process.exit(0));
 }
 
